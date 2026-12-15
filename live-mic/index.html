@@ -15,12 +15,16 @@ p.sub{color:var(--dim);margin:0 0 24px;text-align:center;max-width:420px}
 #big.ptt{background:#2a2f55}
 #big.talk{background:var(--ok);color:#06130b}
 #big:focus-visible{outline:3px solid #fff;outline-offset:6px}
-.meter{width:100%;max-width:420px;height:14px;background:var(--card);border-radius:7px;overflow:hidden;margin:24px 0 6px}
+.meter{width:100%;max-width:420px;height:14px;background:var(--card);border-radius:7px;overflow:hidden;margin:24px 0 6px;position:relative}
 .meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok),#ffd23f 70%,var(--acc))}
+.meter b{position:absolute;top:0;bottom:0;width:2px;background:#fff;left:0}
+.row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;font-size:14px;color:var(--dim);min-height:21px}
+.pill{padding:1px 10px;border-radius:10px;background:var(--card)}
+.pill.open{background:var(--ok);color:#06130b}
 .panel{width:100%;max-width:420px;background:var(--card);border-radius:14px;padding:16px;margin-top:16px}
 .panel h2{font-size:15px;margin:0 0 4px;color:var(--dim);font-weight:600}
 label{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px}
-input[type=range]{flex:1;max-width:200px}
+input[type=range]{flex:1;max-width:190px}
 input[type=checkbox]{width:22px;height:22px}
 select{font-size:16px;padding:8px;border-radius:8px;max-width:220px;background:#0d0e18;color:var(--ink);border:1px solid #333}
 #status{color:var(--dim);font-size:14px;text-align:center;margin-top:8px;min-height:21px}
@@ -29,16 +33,18 @@ select{font-size:16px;padding:8px;border-radius:8px;max-width:220px;background:#
 .notches span{background:#0d0e18;border:1px solid #333;border-radius:6px;padding:2px 8px;font-size:13px;color:var(--dim)}
 .notches span.hit{border-color:var(--acc);color:var(--ink)}
 button.sm{font-size:15px;padding:10px 14px;min-height:44px;border-radius:8px;border:1px solid #333;background:#0d0e18;color:var(--ink);cursor:pointer}
+button.sm.busy{background:var(--acc);border-color:var(--acc)}
 small{color:var(--dim);font-size:13px;display:block}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
 <body>
 <h1>Live mic → speaker</h1>
-<p class="sub">Talk into your phone. Your voice plays live through the connected speaker, with automatic feedback (howl) protection.</p>
+<p class="sub">Talk into your phone. Your voice plays live through the connected speaker, with noise reduction and feedback protection.</p>
 
 <button id="big" aria-pressed="false">START</button>
-<div class="meter"><i id="lvl"></i></div>
+<div class="meter" title="White line = gate level"><i id="lvl"></i><b id="thMark"></b></div>
+<div class="row"><span class="pill" id="gateP">Gate: –</span><span class="pill" id="nfP">Noise: –</span></div>
 <div id="status">Tap START and allow microphone access</div>
 <div id="fb"></div>
 
@@ -49,28 +55,108 @@ small{color:var(--dim);font-size:13px;display:block}
 </div>
 
 <div class="panel">
+  <h2>Noise filter</h2>
+  <label>Noise reduction
+    <select id="nr">
+      <option value="0">Off</option>
+      <option value="1">Low</option>
+      <option value="2">Medium</option>
+      <option value="3" selected>High</option>
+      <option value="4">Maximum</option>
+    </select></label>
+  <small>Removes steady background noise (fan, AC, hiss, traffic) while you talk. Higher levels remove more noise but can make your voice sound slightly watery.</small>
+  <label><span>Learn room noise</span><button class="sm" id="learn">Learn (stay quiet 3 s)</button></label>
+  <small>Press it and stay silent for 3 seconds so the filter learns exactly what your background noise sounds like. It also keeps learning automatically during pauses.</small>
+  <label>Hum remover (50 Hz) <input id="hum" type="checkbox" checked></label>
+  <small>Removes electrical buzz from power lines and chargers.</small>
+  <label>Silence when not speaking <input id="gate" type="checkbox" checked></label>
+  <label>Auto gate level <input id="gauto" type="checkbox" checked></label>
+  <label>Gate level <input id="gth" type="range" min="-75" max="-20" step="1" value="-50" disabled> <span id="gthv">auto</span></label>
+  <small>When you stop talking, the speaker goes fully silent, so no hiss plays between words. Auto sets the level just above your room's noise. If the first word gets cut, turn Auto off and move the slider left.</small>
+</div>
+
+<div class="panel">
   <h2>Anti-feedback</h2>
   <label>Auto howl killer <input id="afb" type="checkbox" checked></label>
   <small>Listens for a steady ringing tone, then cuts that exact frequency and lowers the volume a little.</small>
   <div class="notches" id="notches"></div>
-  <label>Noise gate <input id="gate" type="checkbox" checked></label>
-  <label>Gate level <input id="gth" type="range" min="-70" max="-25" step="1" value="-50"> <span id="gthv">-50 dB</span></label>
-  <small>Silences the speaker when you're not talking, so sound can't build up into a loop.</small>
   <label>Voice-only filter <input id="band" type="checkbox" checked></label>
   <small>Removes the low rumble and sharp highs where feedback usually starts.</small>
   <label>Push-to-talk mode <input id="ptt" type="checkbox"></label>
-  <small>The speaker plays only while you hold the button. This is the surest way to avoid feedback.</small>
+  <small>The speaker plays only while you hold the button. To stop the app in this mode, turn this off and tap STOP.</small>
   <label>Echo cancellation (browser) <input id="ec" type="checkbox"></label>
   <label>Noise suppression (browser) <input id="ns" type="checkbox" checked></label>
-  <label><span>Clear learned filters</span><button class="sm" id="reset">Reset</button></label>
+  <label><span>Clear learned howl filters</span><button class="sm" id="reset">Reset</button></label>
 </div>
 
 <script>
 {
 const $=id=>document.getElementById(id);
 const NOTCHES=8;
-let ctx,stream,src,hp,lp,notch=[],gateG,gain,comp,anIn,anFb,audioEl,raf,running=false;
-let talking=false,gateOpen=0,cand={bin:-1,n:0},nextSlot=0,duck=1,lastHowl=0;
+const NR_LEVELS=[null,{a:1.3,f:0.25},{a:2,f:0.12},{a:3,f:0.06},{a:4.5,f:0.025}];
+
+// ---- spectral noise reducer (runs in an AudioWorklet) ----
+const WORKLET=`
+class Denoise extends AudioWorkletProcessor{
+ constructor(){super();
+  const N=this.N=512;this.H=128;
+  this.win=new Float32Array(N);for(let i=0;i<N;i++)this.win[i]=0.5-0.5*Math.cos(2*Math.PI*i/N);
+  this.inB=new Float32Array(N);this.acc=new Float32Array(N);
+  this.re=new Float32Array(N);this.im=new Float32Array(N);
+  const B=N/2+1;this.noise=new Float32Array(B);this.ps=new Float32Array(B);this.g=new Float32Array(B).fill(1);
+  this.frames=0;this.on=true;this.a=3;this.f=0.06;this.learn=0;
+  this.rev=new Uint16Array(N);const bits=Math.log2(N);
+  for(let i=0;i<N;i++){let r=0;for(let b=0;b<bits;b++)r|=((i>>b)&1)<<(bits-1-b);this.rev[i]=r}
+  this.port.onmessage=e=>{const d=e.data;if('on'in d)this.on=d.on;if('a'in d)this.a=d.a;if('f'in d)this.f=d.f;if(d.learn)this.learn=d.learn;};
+ }
+ fft(re,im,inv){
+  const N=this.N,rev=this.rev;
+  for(let i=0;i<N;i++){const j=rev[i];if(j>i){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}}
+  for(let s=2;s<=N;s<<=1){
+   const h=s>>1,ang=(inv?2:-2)*Math.PI/s,wr=Math.cos(ang),wi=Math.sin(ang);
+   for(let k=0;k<N;k+=s){let cr=1,ci=0;
+    for(let j=0;j<h;j++){
+     const a=k+j,b=a+h,tr=re[b]*cr-im[b]*ci,ti=re[b]*ci+im[b]*cr;
+     re[b]=re[a]-tr;im[b]=im[a]-ti;re[a]+=tr;im[a]+=ti;
+     const ncr=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=ncr;}}}
+ }
+ process(inputs,outputs){
+  const inp=inputs[0]&&inputs[0][0],out=outputs[0][0];
+  if(!out)return true;
+  const H=out.length,N=this.N;
+  if(!inp){out.fill(0);return true}
+  if(!this.on){out.set(inp);return true}
+  const inB=this.inB,acc=this.acc,re=this.re,im=this.im,win=this.win;
+  inB.copyWithin(0,H);inB.set(inp,N-H);
+  for(let i=0;i<N;i++){re[i]=inB[i]*win[i];im[i]=0}
+  this.fft(re,im,false);
+  const B=N/2+1,noise=this.noise,ps=this.ps,g=this.g,a=this.a,fl=this.f,first=this.frames<10,learning=this.learn>0;
+  let sp=0,sn=0;
+  for(let k=0;k<B;k++){const P=re[k]*re[k]+im[k]*im[k];ps[k]=first?P:0.7*ps[k]+0.3*P;if(k>1&&k<200){sp+=ps[k];sn+=noise[k]}}
+  const quiet=learning||sp<2*sn; // whole frame looks like background noise
+  for(let k=0;k<B;k++){
+   if(first)noise[k]=this.frames===0?ps[k]:0.7*noise[k]+0.3*ps[k];
+   else if(quiet||ps[k]<noise[k])noise[k]=0.95*noise[k]+0.05*ps[k];
+   else noise[k]*=1.0003;
+   const snr=ps[k]/(noise[k]+1e-15);
+   let G=1-a/snr;G=G>0?Math.sqrt(G):0;if(G<fl)G=fl;
+   g[k]=G>g[k]?0.4*g[k]+0.6*G:0.8*g[k]+0.2*G;
+   re[k]*=g[k];im[k]*=g[k];
+   if(k>0&&k<N/2){re[N-k]=re[k];im[N-k]=-im[k]}
+  }
+  this.frames++;if(learning)this.learn--;
+  this.fft(re,im,true);
+  acc.copyWithin(0,H);acc.fill(0,N-H);
+  const sc=1/(N*1.5);
+  for(let i=0;i<N;i++)acc[i]+=re[i]*win[i]*sc;
+  for(let i=0;i<H;i++)out[i]=acc[i];
+  return true;
+ }
+}
+registerProcessor('denoise',Denoise);`;
+
+let ctx,stream,src,hum=[],hp,lp,dn,notch=[],gateG,gain,comp,anIn,anFb,anDn,audioEl,raf,running=false;
+let talking=false,gateIsOpen=false,lastLoud=0,cand={bin:-1,n:0},nextSlot=0,duck=1,lastHowl=0,noiseFloor=-60,learnTimer;
 
 const status=t=>$('status').textContent=t;
 const fbMsg=t=>$('fb').textContent=t;
@@ -83,9 +169,20 @@ async function start(){
     ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
     src=ctx.createMediaStreamSource(stream);
 
+    hum=[50,100,150,200,250,300,350].map(f=>{const b=ctx.createBiquadFilter();b.type='peaking';b.frequency.value=f;b.Q.value=18;return b});
+    setHum();
     hp=ctx.createBiquadFilter();hp.type='highpass';
     lp=ctx.createBiquadFilter();lp.type='lowpass';
     setBand();
+
+    dn=null;
+    try{
+      const url=URL.createObjectURL(new Blob([WORKLET],{type:'application/javascript'}));
+      await ctx.audioWorklet.addModule(url);
+      dn=new AudioWorkletNode(ctx,'denoise',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
+    }catch(e){dn=null;$('nr').disabled=true;console.warn('Noise reducer unavailable',e)}
+    setNR();
+
     notch=[];
     for(let i=0;i<NOTCHES;i++){const f=ctx.createBiquadFilter();f.type='peaking';f.frequency.value=1000;f.Q.value=30;f.gain.value=0;f._hz=0;notch.push(f)}
     gateG=ctx.createGain();gateG.gain.value=0;
@@ -93,22 +190,23 @@ async function start(){
     comp=ctx.createDynamicsCompressor();
     comp.threshold.value=-12;comp.knee.value=6;comp.ratio.value=12;comp.attack.value=0.003;comp.release.value=0.15;
 
-    // chain: mic → band filter → notch bank → gate → volume → limiter → out
-    let n=src;
-    for(const node of [hp,lp,...notch,gateG,gain,comp]){n.connect(node);n=node}
+    // chain: mic → hum notches → band filter → noise reducer → howl notches → gate → volume → limiter → out
+    const chain=[...hum,hp,lp,...(dn?[dn]:[]),...notch,gateG,gain,comp];
+    let n=src;for(const node of chain){n.connect(node);n=node}
     const dest=ctx.createMediaStreamDestination();comp.connect(dest);
 
     anIn=ctx.createAnalyser();anIn.fftSize=1024;src.connect(anIn);
     anFb=ctx.createAnalyser();anFb.fftSize=8192;anFb.smoothingTimeConstant=0;src.connect(anFb);
+    anDn=ctx.createAnalyser();anDn.fftSize=1024;(dn||lp).connect(anDn); // cleaned signal drives the gate
 
     audioEl=new Audio();audioEl.srcObject=dest.stream;
     if($('out').value&&audioEl.setSinkId){try{await audioEl.setSinkId($('out').value)}catch(e){}}
     await audioEl.play();
-    running=true;duck=1;applyGain();renderNotches();
-    setBtn();
-    const lat=Math.round(((ctx.baseLatency||0)+(ctx.outputLatency||0))*1000);
-    status('Live'+(lat?` · about ${lat} ms device latency`:''));
+    running=true;duck=1;noiseFloor=-60;applyGain();renderNotches();setBtn();
+    const lat=Math.round(((ctx.baseLatency||0)+(ctx.outputLatency||0))*1000+(dn?21:0));
+    status('Live'+(lat?` · about ${lat} ms delay`:'')+(dn?'':' · noise reducer not supported in this browser'));
     loop();listOutputs();
+    if(dn)learnNoise(1500);
     if('wakeLock' in navigator){try{await navigator.wakeLock.request('screen')}catch(e){}}
   }catch(e){
     status(e.name==='NotAllowedError'?'Microphone permission denied. Allow it in the browser settings.':
@@ -118,11 +216,13 @@ async function start(){
 }
 
 function stop(){
-  running=false;cancelAnimationFrame(raf);
+  running=false;cancelAnimationFrame(raf);clearTimeout(learnTimer);
   if(stream)stream.getTracks().forEach(t=>t.stop());
   if(audioEl){audioEl.pause();audioEl.srcObject=null}
   if(ctx)ctx.close();
-  ctx=stream=null;$('lvl').style.width='0';fbMsg('');
+  ctx=stream=dn=null;$('lvl').style.width='0';fbMsg('');
+  $('gateP').textContent='Gate: –';$('gateP').classList.remove('open');$('nfP').textContent='Noise: –';
+  $('learn').classList.remove('busy');$('learn').textContent='Learn (stay quiet 3 s)';
   setBtn();$('big').style.boxShadow='';
 }
 
@@ -136,10 +236,21 @@ function setBtn(){
 }
 
 function setBand(){
-  if(!hp)return;
-  const on=$('band').checked;
-  hp.frequency.value=on?150:20;hp.Q.value=0.7;
-  lp.frequency.value=on?6500:20000;lp.Q.value=0.7;
+  if(!hp)return;const on=$('band').checked;
+  hp.frequency.value=on?120:20;hp.Q.value=0.7;
+  lp.frequency.value=on?7000:20000;lp.Q.value=0.7;
+}
+function setHum(){hum.forEach(b=>b.gain.value=$('hum').checked?-30:0)}
+function setNR(){
+  if(!dn)return;const l=NR_LEVELS[+$('nr').value];
+  dn.port.postMessage(l?{on:true,a:l.a,f:l.f}:{on:false});
+}
+function learnNoise(ms){
+  if(!dn)return;
+  dn.port.postMessage({learn:Math.round(ms/1000*ctx.sampleRate/128)});
+  const b=$('learn');b.classList.add('busy');b.textContent='Learning… stay quiet';
+  noiseFloor=-60;
+  clearTimeout(learnTimer);learnTimer=setTimeout(()=>{b.classList.remove('busy');b.textContent='Learn (stay quiet 3 s)'},ms);
 }
 
 function applyGain(){
@@ -153,43 +264,50 @@ function renderNotches(){
 }
 
 function addNotch(hz){
-  // reuse a nearby notch (deepen it) or take the next slot
   let f=notch.find(x=>x._hz&&Math.abs(x._hz-hz)/hz<0.04);
   if(f){f.gain.value=Math.max(-30,f.gain.value-6)}
   else{f=notch[nextSlot];nextSlot=(nextSlot+1)%NOTCHES;f.frequency.value=hz;f.gain.value=-18;f._hz=hz}
   f._hit=performance.now();
-  // quick safety duck: drop volume 20%, recover slowly
-  duck=Math.max(0.4,duck*0.8);applyGain();
-  lastHowl=performance.now();
+  duck=Math.max(0.4,duck*0.8);applyGain();lastHowl=performance.now();
   fbMsg(`Feedback caught at ${hz<1000?Math.round(hz)+' Hz':(hz/1000).toFixed(2)+' kHz'} and removed`);
   renderNotches();
 }
 
+const rmsDb=(an,buf)=>{an.getFloatTimeDomainData(buf);let s=0;for(const y of buf)s+=y*y;return 10*Math.log10(s/buf.length+1e-12)};
+
 function loop(){
-  const td=new Uint8Array(anIn.fftSize);
+  const tIn=new Float32Array(anIn.fftSize),tDn=new Float32Array(anDn.fftSize);
   const fd=new Float32Array(anFb.frequencyBinCount);
   const binHz=ctx.sampleRate/anFb.fftSize;
   const lo=Math.floor(100/binHz),hi=Math.ceil(8000/binHz);
+  let uiT=0;
   const tick=()=>{
     if(!running)return;
-    // level
-    anIn.getByteTimeDomainData(td);
-    let s=0;for(const x of td){const y=(x-128)/128;s+=y*y}
-    const rms=Math.sqrt(s/td.length),db=20*Math.log10(rms+1e-9);
-    const p=Math.min(100,rms*300);
-    $('lvl').style.width=p+'%';$('big').style.boxShadow=`0 0 0 ${6+p/4}px #23274a`;
+    const dbIn=rmsDb(anIn,tIn),db=rmsDb(anDn,tDn);
+    // meter shows the cleaned signal
+    const pct=v=>Math.max(0,Math.min(100,(v+80)/80*100));
+    $('lvl').style.width=pct(db)+'%';
+    $('big').style.boxShadow=`0 0 0 ${6+pct(db)/6}px #23274a`;
 
-    // gate / push-to-talk
+    // track noise floor of cleaned signal: falls fast, rises slowly
+    if(db<noiseFloor)noiseFloor=0.8*noiseFloor+0.2*db;else noiseFloor+=0.015;
+    const auto=$('gauto').checked;
+    const openTh=auto?Math.min(-25,noiseFloor+12):+$('gth').value;
+    const closeTh=openTh-6;
+    $('thMark').style.left=pct(openTh)+'%';
+
+    // gate with hysteresis + hold
     const now=ctx.currentTime;
+    if(db>openTh){gateIsOpen=true;lastLoud=now}
+    else if(gateIsOpen&&db<closeTh&&now-lastLoud>0.3)gateIsOpen=false;
+    else if(db>=closeTh)lastLoud=Math.max(lastLoud,now-0.15);
     let open;
     if($('ptt').checked)open=talking;
-    else if($('gate').checked){
-      if(db>+$('gth').value)gateOpen=now;
-      open=now-gateOpen<0.35; // hold 350 ms after speech
-    }else open=true;
-    gateG.gain.setTargetAtTime(open?1:0,now,open?0.005:0.08);
+    else if($('gate').checked)open=gateIsOpen;
+    else open=true;
+    gateG.gain.setTargetAtTime(open?1:0,now,open?0.004:0.06);
 
-    // howl detection: a narrow peak that stays at the same frequency
+    // howl detection
     if($('afb').checked&&open){
       anFb.getFloatFrequencyData(fd);
       let max=-Infinity,mi=-1,sum=0;
@@ -197,15 +315,20 @@ function loop(){
       const avg=sum/(hi-lo);
       if(max>-45&&max-avg>35){
         if(Math.abs(mi-cand.bin)<=1)cand.n++;else cand={bin:mi,n:1};
-        if(cand.n>=12){ // ~200 ms of a steady tone
-          // refine with neighbour bins
+        if(cand.n>=12){
           const a=fd[mi-1],b=fd[mi],c=fd[mi+1],off=0.5*(a-c)/(a-2*b+c||1);
           addNotch((mi+(isFinite(off)?off:0))*binHz);cand={bin:-1,n:0};
         }
       }else cand.n=Math.max(0,cand.n-2);
     }
-    // recover duck slowly once things are calm
     if(duck<1&&performance.now()-lastHowl>3000){duck=Math.min(1,duck+0.002);applyGain();if(duck>=1)fbMsg('')}
+
+    if(performance.now()-uiT>200){
+      uiT=performance.now();
+      const gp=$('gateP');gp.textContent=open?'Gate: open (speaking)':'Gate: closed (silent)';gp.classList.toggle('open',open);
+      $('nfP').textContent=`Noise: ${Math.round(noiseFloor)} dB · mic ${Math.round(dbIn)} dB`;
+      if(auto)$('gthv').textContent=Math.round(openTh)+' dB';
+    }
     raf=requestAnimationFrame(tick);
   };tick();
 }
@@ -219,23 +342,21 @@ async function listOutputs(){
   if(cur)$('out').value=cur;$('outRow').hidden=false;
 }
 
-// button: tap to start/stop; in push-to-talk, hold to talk (double-tap... use Stop via unchecking PTT)
 const big=$('big');
-big.addEventListener('pointerdown',e=>{
-  if(running&&$('ptt').checked){talking=true;setBtn();big.setPointerCapture(e.pointerId)}
-});
+big.addEventListener('pointerdown',e=>{if(running&&$('ptt').checked){talking=true;setBtn();big.setPointerCapture(e.pointerId)}});
 const release=()=>{if(talking){talking=false;setBtn()}};
 big.addEventListener('pointerup',release);big.addEventListener('pointercancel',release);
-big.addEventListener('click',()=>{
-  if(!running)start();
-  else if(!$('ptt').checked)stop();
-});
+big.addEventListener('click',()=>{if(!running)start();else if(!$('ptt').checked)stop()});
 big.addEventListener('contextmenu',e=>e.preventDefault());
 
 $('vol').addEventListener('input',applyGain);
 $('mute').addEventListener('change',applyGain);
 $('band').addEventListener('change',setBand);
+$('hum').addEventListener('change',setHum);
+$('nr').addEventListener('change',setNR);
+$('learn').addEventListener('click',()=>{if(running)learnNoise(3000);else status('Tap START first, then Learn')});
 $('ptt').addEventListener('change',()=>{talking=false;setBtn()});
+$('gauto').addEventListener('change',()=>{const a=$('gauto').checked;$('gth').disabled=a;$('gthv').textContent=a?'auto':$('gth').value+' dB'});
 $('gth').addEventListener('input',()=>$('gthv').textContent=$('gth').value+' dB');
 $('reset').addEventListener('click',()=>{notch.forEach(f=>{f.gain.value=0;f._hz=0});nextSlot=0;duck=1;applyGain();fbMsg('');renderNotches()});
 ['ec','ns'].forEach(id=>$(id).addEventListener('change',()=>{if(running){stop();start()}}));

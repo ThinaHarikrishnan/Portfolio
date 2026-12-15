@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Live mic to speaker</title>
+<style>
+:root{color-scheme:dark;--bg:#0d0e18;--ink:#f2f2f7;--dim:#9a9bb5;--acc:#e0115f;--ok:#2bd67b;--card:#171a2e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:24px 16px}
+h1{font-size:28px;line-height:1.1;margin:8px 0 4px;text-align:center}
+p.sub{color:var(--dim);margin:0 0 24px;text-align:center;max-width:420px}
+#big{width:200px;height:200px;border-radius:50%;border:0;background:var(--card);color:var(--ink);font-size:20px;font-weight:700;cursor:pointer;box-shadow:0 0 0 6px #23274a;transition:box-shadow .1s;touch-action:none;user-select:none;-webkit-user-select:none}
+#big.on{background:var(--acc)}
+#big.ptt{background:#2a2f55}
+#big.talk{background:var(--ok);color:#06130b}
+#big:focus-visible{outline:3px solid #fff;outline-offset:6px}
+.meter{width:100%;max-width:420px;height:14px;background:var(--card);border-radius:7px;overflow:hidden;margin:24px 0 6px}
+.meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--ok),#ffd23f 70%,var(--acc))}
+.panel{width:100%;max-width:420px;background:var(--card);border-radius:14px;padding:16px;margin-top:16px}
+.panel h2{font-size:15px;margin:0 0 4px;color:var(--dim);font-weight:600}
+label{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px}
+input[type=range]{flex:1;max-width:200px}
+input[type=checkbox]{width:22px;height:22px}
+select{font-size:16px;padding:8px;border-radius:8px;max-width:220px;background:#0d0e18;color:var(--ink);border:1px solid #333}
+#status{color:var(--dim);font-size:14px;text-align:center;margin-top:8px;min-height:21px}
+#fb{font-size:14px;text-align:center;min-height:21px;color:#ffd23f}
+.notches{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.notches span{background:#0d0e18;border:1px solid #333;border-radius:6px;padding:2px 8px;font-size:13px;color:var(--dim)}
+.notches span.hit{border-color:var(--acc);color:var(--ink)}
+button.sm{font-size:15px;padding:10px 14px;min-height:44px;border-radius:8px;border:1px solid #333;background:#0d0e18;color:var(--ink);cursor:pointer}
+small{color:var(--dim);font-size:13px;display:block}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<h1>Live mic → speaker</h1>
+<p class="sub">Talk into your phone. Your voice plays live through the connected speaker, with automatic feedback (howl) protection.</p>
+
+<button id="big" aria-pressed="false">START</button>
+<div class="meter"><i id="lvl"></i></div>
+<div id="status">Tap START and allow microphone access</div>
+<div id="fb"></div>
+
+<div class="panel">
+  <label>Volume <input id="vol" type="range" min="0" max="4" step="0.05" value="1.2"> <span id="volv">120%</span></label>
+  <label>Mute <input id="mute" type="checkbox"></label>
+  <label id="outRow" hidden>Output <select id="out"></select></label>
+</div>
+
+<div class="panel">
+  <h2>Anti-feedback</h2>
+  <label>Auto howl killer <input id="afb" type="checkbox" checked></label>
+  <small>Listens for a steady ringing tone, then cuts that exact frequency and lowers the volume a little.</small>
+  <div class="notches" id="notches"></div>
+  <label>Noise gate <input id="gate" type="checkbox" checked></label>
+  <label>Gate level <input id="gth" type="range" min="-70" max="-25" step="1" value="-50"> <span id="gthv">-50 dB</span></label>
+  <small>Silences the speaker when you're not talking, so sound can't build up into a loop.</small>
+  <label>Voice-only filter <input id="band" type="checkbox" checked></label>
+  <small>Removes the low rumble and sharp highs where feedback usually starts.</small>
+  <label>Push-to-talk mode <input id="ptt" type="checkbox"></label>
+  <small>The speaker plays only while you hold the button. This is the surest way to avoid feedback.</small>
+  <label>Echo cancellation (browser) <input id="ec" type="checkbox"></label>
+  <label>Noise suppression (browser) <input id="ns" type="checkbox" checked></label>
+  <label><span>Clear learned filters</span><button class="sm" id="reset">Reset</button></label>
+</div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const NOTCHES=8;
+let ctx,stream,src,hp,lp,notch=[],gateG,gain,comp,anIn,anFb,audioEl,raf,running=false;
+let talking=false,gateOpen=0,cand={bin:-1,n:0},nextSlot=0,duck=1,lastHowl=0;
+
+const status=t=>$('status').textContent=t;
+const fbMsg=t=>$('fb').textContent=t;
+
+async function start(){
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:{
+      echoCancellation:$('ec').checked,noiseSuppression:$('ns').checked,
+      autoGainControl:false,latency:0,channelCount:1}});
+    ctx=new (window.AudioContext||window.webkitAudioContext)({latencyHint:'interactive'});
+    src=ctx.createMediaStreamSource(stream);
+
+    hp=ctx.createBiquadFilter();hp.type='highpass';
+    lp=ctx.createBiquadFilter();lp.type='lowpass';
+    setBand();
+    notch=[];
+    for(let i=0;i<NOTCHES;i++){const f=ctx.createBiquadFilter();f.type='peaking';f.frequency.value=1000;f.Q.value=30;f.gain.value=0;f._hz=0;notch.push(f)}
+    gateG=ctx.createGain();gateG.gain.value=0;
+    gain=ctx.createGain();
+    comp=ctx.createDynamicsCompressor();
+    comp.threshold.value=-12;comp.knee.value=6;comp.ratio.value=12;comp.attack.value=0.003;comp.release.value=0.15;
+
+    // chain: mic → band filter → notch bank → gate → volume → limiter → out
+    let n=src;
+    for(const node of [hp,lp,...notch,gateG,gain,comp]){n.connect(node);n=node}
+    const dest=ctx.createMediaStreamDestination();comp.connect(dest);
+
+    anIn=ctx.createAnalyser();anIn.fftSize=1024;src.connect(anIn);
+    anFb=ctx.createAnalyser();anFb.fftSize=8192;anFb.smoothingTimeConstant=0;src.connect(anFb);
+
+    audioEl=new Audio();audioEl.srcObject=dest.stream;
+    if($('out').value&&audioEl.setSinkId){try{await audioEl.setSinkId($('out').value)}catch(e){}}
+    await audioEl.play();
+    running=true;duck=1;applyGain();renderNotches();
+    setBtn();
+    const lat=Math.round(((ctx.baseLatency||0)+(ctx.outputLatency||0))*1000);
+    status('Live'+(lat?` · about ${lat} ms device latency`:''));
+    loop();listOutputs();
+    if('wakeLock' in navigator){try{await navigator.wakeLock.request('screen')}catch(e){}}
+  }catch(e){
+    status(e.name==='NotAllowedError'?'Microphone permission denied. Allow it in the browser settings.':
+      (!window.isSecureContext?'This page must be opened over HTTPS for the mic to work.':'Error: '+e.message));
+    stop();
+  }
+}
+
+function stop(){
+  running=false;cancelAnimationFrame(raf);
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  if(audioEl){audioEl.pause();audioEl.srcObject=null}
+  if(ctx)ctx.close();
+  ctx=stream=null;$('lvl').style.width='0';fbMsg('');
+  setBtn();$('big').style.boxShadow='';
+}
+
+function setBtn(){
+  const b=$('big'),ptt=$('ptt').checked;
+  b.classList.remove('on','ptt','talk');
+  if(!running){b.textContent='START';b.setAttribute('aria-pressed','false');return}
+  b.setAttribute('aria-pressed','true');
+  if(ptt){b.classList.add(talking?'talk':'ptt');b.textContent=talking?'TALKING':'HOLD TO TALK'}
+  else{b.classList.add('on');b.textContent='STOP'}
+}
+
+function setBand(){
+  if(!hp)return;
+  const on=$('band').checked;
+  hp.frequency.value=on?150:20;hp.Q.value=0.7;
+  lp.frequency.value=on?6500:20000;lp.Q.value=0.7;
+}
+
+function applyGain(){
+  const v=+$('vol').value;$('volv').textContent=Math.round(v*100)+'%';
+  if(gain)gain.gain.setTargetAtTime($('mute').checked?0:v*duck,ctx.currentTime,0.03);
+}
+
+function renderNotches(){
+  const used=notch.filter(f=>f._hz);
+  $('notches').innerHTML=used.length?used.map(f=>`<span class="${f._hit&&performance.now()-f._hit<1500?'hit':''}">${f._hz<1000?Math.round(f._hz)+' Hz':(f._hz/1000).toFixed(2)+' kHz'} cut</span>`).join(''):'<span>No howl detected yet</span>';
+}
+
+function addNotch(hz){
+  // reuse a nearby notch (deepen it) or take the next slot
+  let f=notch.find(x=>x._hz&&Math.abs(x._hz-hz)/hz<0.04);
+  if(f){f.gain.value=Math.max(-30,f.gain.value-6)}
+  else{f=notch[nextSlot];nextSlot=(nextSlot+1)%NOTCHES;f.frequency.value=hz;f.gain.value=-18;f._hz=hz}
+  f._hit=performance.now();
+  // quick safety duck: drop volume 20%, recover slowly
+  duck=Math.max(0.4,duck*0.8);applyGain();
+  lastHowl=performance.now();
+  fbMsg(`Feedback caught at ${hz<1000?Math.round(hz)+' Hz':(hz/1000).toFixed(2)+' kHz'} and removed`);
+  renderNotches();
+}
+
+function loop(){
+  const td=new Uint8Array(anIn.fftSize);
+  const fd=new Float32Array(anFb.frequencyBinCount);
+  const binHz=ctx.sampleRate/anFb.fftSize;
+  const lo=Math.floor(100/binHz),hi=Math.ceil(8000/binHz);
+  const tick=()=>{
+    if(!running)return;
+    // level
+    anIn.getByteTimeDomainData(td);
+    let s=0;for(const x of td){const y=(x-128)/128;s+=y*y}
+    const rms=Math.sqrt(s/td.length),db=20*Math.log10(rms+1e-9);
+    const p=Math.min(100,rms*300);
+    $('lvl').style.width=p+'%';$('big').style.boxShadow=`0 0 0 ${6+p/4}px #23274a`;
+
+    // gate / push-to-talk
+    const now=ctx.currentTime;
+    let open;
+    if($('ptt').checked)open=talking;
+    else if($('gate').checked){
+      if(db>+$('gth').value)gateOpen=now;
+      open=now-gateOpen<0.35; // hold 350 ms after speech
+    }else open=true;
+    gateG.gain.setTargetAtTime(open?1:0,now,open?0.005:0.08);
+
+    // howl detection: a narrow peak that stays at the same frequency
+    if($('afb').checked&&open){
+      anFb.getFloatFrequencyData(fd);
+      let max=-Infinity,mi=-1,sum=0;
+      for(let i=lo;i<hi;i++){sum+=fd[i];if(fd[i]>max){max=fd[i];mi=i}}
+      const avg=sum/(hi-lo);
+      if(max>-45&&max-avg>35){
+        if(Math.abs(mi-cand.bin)<=1)cand.n++;else cand={bin:mi,n:1};
+        if(cand.n>=12){ // ~200 ms of a steady tone
+          // refine with neighbour bins
+          const a=fd[mi-1],b=fd[mi],c=fd[mi+1],off=0.5*(a-c)/(a-2*b+c||1);
+          addNotch((mi+(isFinite(off)?off:0))*binHz);cand={bin:-1,n:0};
+        }
+      }else cand.n=Math.max(0,cand.n-2);
+    }
+    // recover duck slowly once things are calm
+    if(duck<1&&performance.now()-lastHowl>3000){duck=Math.min(1,duck+0.002);applyGain();if(duck>=1)fbMsg('')}
+    raf=requestAnimationFrame(tick);
+  };tick();
+}
+
+async function listOutputs(){
+  if(!('setSinkId' in HTMLMediaElement.prototype))return;
+  const devs=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='audiooutput');
+  if(devs.length<2)return;
+  const cur=$('out').value;$('out').innerHTML='';
+  devs.forEach((d,i)=>{const o=document.createElement('option');o.value=d.deviceId;o.textContent=d.label||('Speaker '+(i+1));$('out').append(o)});
+  if(cur)$('out').value=cur;$('outRow').hidden=false;
+}
+
+// button: tap to start/stop; in push-to-talk, hold to talk (double-tap... use Stop via unchecking PTT)
+const big=$('big');
+big.addEventListener('pointerdown',e=>{
+  if(running&&$('ptt').checked){talking=true;setBtn();big.setPointerCapture(e.pointerId)}
+});
+const release=()=>{if(talking){talking=false;setBtn()}};
+big.addEventListener('pointerup',release);big.addEventListener('pointercancel',release);
+big.addEventListener('click',()=>{
+  if(!running)start();
+  else if(!$('ptt').checked)stop();
+});
+big.addEventListener('contextmenu',e=>e.preventDefault());
+
+$('vol').addEventListener('input',applyGain);
+$('mute').addEventListener('change',applyGain);
+$('band').addEventListener('change',setBand);
+$('ptt').addEventListener('change',()=>{talking=false;setBtn()});
+$('gth').addEventListener('input',()=>$('gthv').textContent=$('gth').value+' dB');
+$('reset').addEventListener('click',()=>{notch.forEach(f=>{f.gain.value=0;f._hz=0});nextSlot=0;duck=1;applyGain();fbMsg('');renderNotches()});
+['ec','ns'].forEach(id=>$(id).addEventListener('change',()=>{if(running){stop();start()}}));
+$('out').addEventListener('change',async()=>{if(audioEl&&audioEl.setSinkId){try{await audioEl.setSinkId($('out').value)}catch(e){status('Could not switch output')}}});
+applyGain();
+}
+</script>
+</body>
+</html>
